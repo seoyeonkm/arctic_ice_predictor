@@ -18,16 +18,18 @@ artic_ice_predictor/
 
 ## 2. 기능 요약
 
-1. CSV 파일 불러오기(업로드 또는 샘플 데이터)
+1. CSV 파일 불러오기(업로드 / NSIDC URL / 샘플 데이터)
 2. 데이터 전처리 및 결측치 처리
 3. 연도별 북극 해빙 면적 변화 시각화
-4. Linear Regression / Random Forest / Gradient Boosting 모델 학습
-5. 향후 10년(기본값) 예측
-6. 예측 결과를 그래프와 표로 출력
-7. 현재 대비 감소율 계산
-8. Streamlit 대시보드 제공
-9. 함수 단위 코드 분리
-10. 초보자용 설명 포함
+4. Random Forest / XGBoost 모델 학습
+5. 시간 순서(시계열) 분할 기반 검증
+6. 향후 10년(기본값) 재귀 예측
+7. 예측 결과를 그래프와 표로 출력
+8. 현재 대비 감소율 계산
+9. Feature Importance 분석 및 해석
+10. Streamlit 대시보드 제공
+11. 함수 단위 코드 분리
+12. 초보자용 설명 포함
 
 ## 3. CSV 데이터 형식
 

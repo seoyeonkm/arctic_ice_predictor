@@ -49,3 +49,51 @@ def plot_forecast(df_hist: pd.DataFrame, df_future: pd.DataFrame) -> go.Figure:
         template="plotly_white",
     )
     return fig
+
+
+def plot_test_prediction(df_test_result: pd.DataFrame) -> go.Figure:
+    """시간 순서 검증 구간에서 실제값과 예측값을 비교한다."""
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=df_test_result["year"],
+            y=df_test_result["actual_extent"],
+            mode="lines+markers",
+            name="Actual",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=df_test_result["year"],
+            y=df_test_result["predicted_extent"],
+            mode="lines+markers",
+            name="Predicted",
+            line={"dash": "dot"},
+        )
+    )
+    fig.update_layout(
+        title="시간 순서 검증 구간: 실제값 vs 예측값",
+        xaxis_title="Year",
+        yaxis_title="Sea Ice Extent (Million km²)",
+        template="plotly_white",
+    )
+    return fig
+
+
+def plot_feature_importance(df_importance: pd.DataFrame) -> go.Figure:
+    """모델 Feature Importance를 막대 그래프로 시각화한다."""
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            x=df_importance["feature"],
+            y=df_importance["importance"],
+            name="Importance",
+        )
+    )
+    fig.update_layout(
+        title="Feature Importance",
+        xaxis_title="Feature",
+        yaxis_title="Importance",
+        template="plotly_white",
+    )
+    return fig
