@@ -1,47 +1,41 @@
-from pathlib import Path
-from typing import Union
-
 import pandas as pd
 
 
-def load_csv_data(source: Union[str, Path, object]) -> pd.DataFrame:
+def load_csv_data(filepath):
     """CSV 파일을 DataFrame으로 읽어온다."""
-    return pd.read_csv(source)
+    return pd.read_csv(filepath)
 
 
-def preprocess_data(
-    df: pd.DataFrame,
-    year_col: str,
-    extent_col: str,
-    fill_method: str = "interpolate",
-) -> pd.DataFrame:
+def preprocess_data(df, year_col, extent_col, fill_method="interpolate"):
     """
-    연도/해빙면적 컬럼을 표준 컬럼명(year, extent)으로 변환하고 결측치를 처리한다.
+    연도/해빙면적 컬럼을 year, extent로 통일하고
+    숫자 변환, 정렬, 결측치 처리를 수행한다.
     """
     if year_col not in df.columns or extent_col not in df.columns:
         raise ValueError("선택한 컬럼이 데이터에 없습니다.")
 
-    out = df[[year_col, extent_col]].copy()
-    out.columns = ["year", "extent"]
+    data = df[[year_col, extent_col]].copy()
+    data.columns = ["year", "extent"]
 
-    out["year"] = pd.to_numeric(out["year"], errors="coerce")
-    out["extent"] = pd.to_numeric(out["extent"], errors="coerce")
-    out = out.dropna(subset=["year"])
-    out["year"] = out["year"].astype(int)
-    out = out.sort_values("year").drop_duplicates(subset=["year"], keep="last")
+    data["year"] = pd.to_numeric(data["year"], errors="coerce")
+    data["extent"] = pd.to_numeric(data["extent"], errors="coerce")
+
+    data = data.dropna(subset=["year"])
+    data["year"] = data["year"].astype(int)
+    data = data.sort_values("year").drop_duplicates(subset=["year"])
 
     if fill_method == "interpolate":
-        out["extent"] = out["extent"].interpolate(method="linear")
+        data["extent"] = data["extent"].interpolate(method="linear")
     elif fill_method == "ffill":
-        out["extent"] = out["extent"].ffill()
+        data["extent"] = data["extent"].ffill()
     elif fill_method == "bfill":
-        out["extent"] = out["extent"].bfill()
+        data["extent"] = data["extent"].bfill()
     else:
         raise ValueError("지원하지 않는 결측치 처리 방식입니다.")
 
-    out = out.dropna(subset=["extent"])
+    data = data.dropna(subset=["extent"])
 
-    if out.empty:
+    if data.empty:
         raise ValueError("전처리 후 사용 가능한 데이터가 없습니다.")
 
-    return out.reset_index(drop=True)
+    return data.reset_index(drop=True)

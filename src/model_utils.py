@@ -1,5 +1,3 @@
-from typing import Dict, List, Tuple
-
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
@@ -7,79 +5,70 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 try:
     from xgboost import XGBRegressor
-except ImportError:  # pragma: no cover
+except ImportError:
     XGBRegressor = None
 
 
-def _build_model(model_name: str):
+def build_model(model_name):
+    """모델 이름에 맞는 회귀 모델을 반환한다."""
     if model_name == "Random Forest":
-        return RandomForestRegressor(n_estimators=500, random_state=42)
+        # n_estimators: 결정 트리 개수, random_state: 재현성을 위한 난수 고정
+        return RandomForestRegressor(n_estimators=100, random_state=42)
     if model_name == "XGBoost":
         if XGBRegressor is None:
-            raise ImportError("XGBoost가 설치되지 않았습니다. requirements.txt를 설치해주세요.")
-        return XGBRegressor(
-            n_estimators=400,
-            learning_rate=0.05,
-            max_depth=4,
-            subsample=0.9,
-            colsample_bytree=0.9,
-            random_state=42,
-            objective="reg:squarederror",
-        )
-    raise ValueError("지원하지 않는 모델입니다.")
+            raise ImportError("XGBoost가 설치되지 않았습니다. pip install xgboost를 실행하세요.")
+        return XGBRegressor(n_estimators=100, learning_rate=0.1, max_depth=3, random_state=42)
+    raise ValueError(f"지원하지 않는 모델입니다: {model_name}")
 
 
-def _make_supervised(df: pd.DataFrame, n_lags: int = 3) -> Tuple[pd.DataFrame, List[str]]:
-    out = df.copy().sort_values("year").reset_index(drop=True)
+def make_lag_features(df, n_lags=3):
+    """
+    시계열 데이터에서 파생 변수(lag, 이동 평균)를 만든다.
+    - lag_k: k년 전 해빙 면적 (과거 값을 현재 예측에 활용)
+    - rolling_mean_3: 최근 3년 해빙 면적 평균
+    - year_index: 시간 흐름을 나타내는 순서 번호
+    """
+    data = df.sort_values("year").reset_index(drop=True).copy()
 
-    for lag in range(1, n_lags + 1):
-        out[f"lag_{lag}"] = out["extent"].shift(lag)
+    for k in range(1, n_lags + 1):
+        data[f"lag_{k}"] = data["extent"].shift(k)
 
-    out["rolling_mean_3"] = out["extent"].shift(1).rolling(3).mean()
-    out["year_index"] = np.arange(len(out))
+    data["rolling_mean_3"] = data["extent"].shift(1).rolling(3).mean()
+    data["year_index"] = range(len(data))
 
-    out = out.dropna().reset_index(drop=True)
-    feature_cols = ["year", "year_index", "rolling_mean_3"] + [f"lag_{lag}" for lag in range(1, n_lags + 1)]
-    return out, feature_cols
+    # lag 계산에 필요한 초기 행은 NaN이 생기므로 제거
+    data = data.dropna().reset_index(drop=True)
 
-
-def _time_order_split(df: pd.DataFrame, test_size: float) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    if not 0 < test_size < 1:
-        raise ValueError("test_size는 0과 1 사이여야 합니다.")
-
-    n_rows = len(df)
-    n_test = max(1, int(round(n_rows * test_size)))
-    n_train = n_rows - n_test
-
-    if n_train < 2:
-        raise ValueError("시계열 분할을 위해 학습 데이터가 너무 적습니다. test_size를 줄이거나 데이터를 늘려주세요.")
-
-    train_df = df.iloc[:n_train].copy()
-    test_df = df.iloc[n_train:].copy()
-    return train_df, test_df
+    feature_cols = ["year", "year_index", "rolling_mean_3"] + [f"lag_{k}" for k in range(1, n_lags + 1)]
+    return data, feature_cols
 
 
-def train_evaluate_time_split(
-    df: pd.DataFrame,
-    model_name: str,
-    test_size: float = 0.2,
-    n_lags: int = 3,
-) -> Dict[str, object]:
-    """시간 순서 기반 분할로 모델 성능을 평가하고 전체 데이터로 재학습한다."""
-    supervised_df, feature_cols = _make_supervised(df, n_lags=n_lags)
+def train_evaluate_time_split(df, model_name, test_size=0.2, n_lags=3):
+    """
+    시계열 순서를 유지해 앞부분으로 학습하고 뒷부분으로 성능을 검증한다.
+    검증 후 전체 데이터로 최종 모델을 다시 학습한다.
+    """
+    supervised_df, feature_cols = make_lag_features(df, n_lags=n_lags)
+
     if len(supervised_df) < 8:
-        raise ValueError("파생 피처 생성 후 데이터가 부족합니다. 더 긴 시계열 데이터가 필요합니다.")
+        raise ValueError("데이터가 부족합니다. 더 많은 연도 데이터가 필요합니다.")
 
-    train_df, test_df = _time_order_split(supervised_df, test_size=test_size)
+    # 시간 순서 분할 (랜덤 분할 X — 미래 데이터가 학습에 들어가면 안 됨)
+    n_test = max(1, int(len(supervised_df) * test_size))
+    n_train = len(supervised_df) - n_test
 
-    model_for_eval = _build_model(model_name)
-    x_train = train_df[feature_cols].values
+    train_df = supervised_df.iloc[:n_train]
+    test_df = supervised_df.iloc[n_train:]
+
+    X_train = train_df[feature_cols].values
     y_train = train_df["extent"].values
-    x_test = test_df[feature_cols].values
+    X_test = test_df[feature_cols].values
     y_test = test_df["extent"].values
 
-    model_for_eval.fit(x_train, y_train)
-    y_pred = model_for_eval.predict(x_test)
+    # 검증용 학습
+    eval_model = build_model(model_name)
+    eval_model.fit(X_train, y_train)
+    y_pred = eval_model.predict(X_test)
 
     metrics = {
         "r2": float(r2_score(y_test, y_pred)),
@@ -87,19 +76,18 @@ def train_evaluate_time_split(
         "rmse": float(np.sqrt(mean_squared_error(y_test, y_pred))),
     }
 
-    full_model = _build_model(model_name)
-    full_model.fit(supervised_df[feature_cols].values, supervised_df["extent"].values)
+    # 전체 데이터로 최종 모델 재학습
+    final_model = build_model(model_name)
+    final_model.fit(supervised_df[feature_cols].values, supervised_df["extent"].values)
 
-    test_result = pd.DataFrame(
-        {
-            "year": test_df["year"].values,
-            "actual_extent": y_test,
-            "predicted_extent": y_pred,
-        }
-    )
+    test_result = pd.DataFrame({
+        "year": test_df["year"].values,
+        "actual_extent": y_test,
+        "predicted_extent": y_pred,
+    })
 
     return {
-        "model": full_model,
+        "model": final_model,
         "metrics": metrics,
         "feature_cols": feature_cols,
         "test_result": test_result,
@@ -107,55 +95,43 @@ def train_evaluate_time_split(
     }
 
 
-def forecast_next_years(
-    model,
-    history_df: pd.DataFrame,
-    feature_cols: List[str],
-    years: int = 10,
-    n_lags: int = 3,
-) -> pd.DataFrame:
-    """학습된 모델과 최근 시계열 이력을 사용해 미래를 재귀적으로 예측한다."""
-    if years < 1:
-        raise ValueError("years는 1 이상이어야 합니다.")
-
+def forecast_next_years(model, history_df, feature_cols, years=10, n_lags=3):
+    """
+    학습된 모델로 미래를 재귀적으로 예측한다.
+    예측한 값을 다음 해 예측의 입력(lag)으로 사용한다.
+    """
     hist = history_df.sort_values("year").reset_index(drop=True).copy()
-    if len(hist) < n_lags + 3:
-        raise ValueError("미래 예측을 위한 과거 데이터가 부족합니다.")
-
-    simulated_extents = hist["extent"].tolist()
+    extents = hist["extent"].tolist()
     last_year = int(hist["year"].iloc[-1])
     future_rows = []
 
     for step in range(1, years + 1):
         target_year = last_year + step
-        year_index = len(simulated_extents)
+        year_index = len(extents)
 
-        lag_values = [simulated_extents[-lag] for lag in range(1, n_lags + 1)]
-        rolling_mean_3 = float(np.mean(simulated_extents[-3:]))
+        lag_values = [extents[-k] for k in range(1, n_lags + 1)]
+        rolling_mean = float(np.mean(extents[-3:]))
 
-        feature_row = {
-            "year": target_year,
-            "year_index": year_index,
-            "rolling_mean_3": rolling_mean_3,
-        }
-        for lag in range(1, n_lags + 1):
-            feature_row[f"lag_{lag}"] = lag_values[lag - 1]
+        row = {"year": target_year, "year_index": year_index, "rolling_mean_3": rolling_mean}
+        for k in range(1, n_lags + 1):
+            row[f"lag_{k}"] = lag_values[k - 1]
 
-        x_row = np.array([[feature_row[col] for col in feature_cols]])
-        pred_extent = float(model.predict(x_row)[0])
+        X = np.array([[row[col] for col in feature_cols]])
+        pred = float(model.predict(X)[0])
 
-        simulated_extents.append(pred_extent)
-        future_rows.append({"year": target_year, "predicted_extent": pred_extent})
+        extents.append(pred)
+        future_rows.append({"year": target_year, "predicted_extent": pred})
 
     return pd.DataFrame(future_rows)
 
 
-def get_feature_importance(model, feature_cols: List[str]) -> pd.DataFrame:
-    """트리 기반 모델의 Feature Importance를 DataFrame으로 반환한다."""
+def get_feature_importance(model, feature_cols):
+    """트리 기반 모델에서 각 변수가 예측에 얼마나 기여하는지 수치로 반환한다."""
     if not hasattr(model, "feature_importances_"):
         return pd.DataFrame(columns=["feature", "importance"])
 
-    importance = model.feature_importances_
-    out = pd.DataFrame({"feature": feature_cols, "importance": importance})
-    out = out.sort_values("importance", ascending=False).reset_index(drop=True)
-    return out
+    result = pd.DataFrame({
+        "feature": feature_cols,
+        "importance": model.feature_importances_,
+    })
+    return result.sort_values("importance", ascending=False).reset_index(drop=True)
